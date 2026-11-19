@@ -84,6 +84,7 @@ local Object = require "core.object"
 ---@field blocking boolean
 ---@field command string
 ---@field cache plugins.scm.backend.cache[]
+---@field process_threads table<table,boolean>
 ---@field super plugins.scm.backend
 local Backend = Object:extend()
 
@@ -95,6 +96,7 @@ function Backend:new(name, command)
   self.cache = {}
   self.next_clean = os.time() + 20
   self.blocking = false
+  self.process_threads = {}
   self.watch = DirWatch()
   self:set_command(command)
 end
@@ -294,6 +296,22 @@ function Backend:execute(callback, directory, ...)
   )
 end
 
+---@param self plugins.scm.backend
+---@param callback plugins.scm.backend.onexecute
+---@param proc? process
+---@param errmsg? string
+---@param errcode? number
+local function add_process_thread(self, callback, proc, errmsg, errcode)
+  -- UI jobs can retain recycled numeric IDs; keep command ownership separate.
+  local key = {}
+  self.process_threads[key] = true
+  core.add_thread(function()
+    core.try(callback, proc, errmsg, errcode)
+    self.process_threads[key] = nil
+    if proc and proc:running() then proc:kill() end
+  end, key)
+end
+
 ---Execute with per-command options without changing shared backend state.
 ---@param callback plugins.scm.backend.onexecute
 ---@param options process.options
@@ -301,10 +319,12 @@ end
 ---@return boolean started
 function Backend:execute_with_options(callback, options, ...)
   if not self.command then
-    local failed = function()
-      callback(nil, self.name .. " executable is unavailable.", -1)
+    local errmsg = self.name .. " executable is unavailable."
+    if self.blocking then
+      callback(nil, errmsg, -1)
+    else
+      add_process_thread(self, callback, nil, errmsg, -1)
     end
-    if self.blocking then failed() else core.add_thread(failed) end
     return false
   end
   local command = table.pack(self.command, ...)
@@ -312,10 +332,7 @@ function Backend:execute_with_options(callback, options, ...)
   local ran, ranerr = core.try(function()
     proc, errmsg, errcode = process.start(command, options)
     if not self.blocking then
-      core.add_thread(function()
-        callback(proc, errmsg, errcode)
-        if proc and proc:running() then proc:kill() end
-      end)
+      add_process_thread(self, callback, proc, errmsg, errcode)
     else
       callback(proc, errmsg, errcode)
       if proc and proc:running() then proc:kill() end
