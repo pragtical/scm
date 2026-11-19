@@ -887,13 +887,45 @@ end
 ---@param file string
 ---@param callback plugins.scm.backend.ongetfile
 ---@diagnostic disable-next-line
-function Fossil:get_commit_file(id, directory, file, callback)
-  local args = { common.relative_path(directory, file) }
+---@param before? boolean Read from the commit's primary parent
+function Fossil:get_commit_file(id, directory, file, callback, before)
+  if before then
+    if not id then
+      self:get_current_commit(directory, function(hash)
+        if hash then self:get_commit_file(hash, directory, file, callback, true)
+        else callback(nil, "Could not determine the current commit.") end
+      end)
+      return
+    end
+    if not tools.safe_ref(id) then callback(nil, "Invalid commit.") return end
+    local sql = "SELECT b.uuid AS parent FROM plink p "
+      .. "JOIN blob b ON b.rid=p.pid WHERE p.isprim=1 "
+      .. "AND p.cid=symbolic_name_to_rid('" .. id:gsub("'", "''") .. "');"
+    tools.run(self, directory, { "sql", "--readonly", "-json", sql },
+      function(output, errmsg)
+        if not output then callback(nil, errmsg) return end
+        local ok, rows = pcall(json.decode, output == "" and "[]" or output)
+        local parent = ok and type(rows) == "table" and rows[1]
+          and rows[1].parent
+        if not parent then callback(nil, "This commit has no primary parent.")
+        else self:get_commit_file(parent, directory, file, callback) end
+      end)
+    return
+  end
+  local args = {}
   if id then table.insert(args, "-r") table.insert(args, id) end
+  args[#args + 1] = "--"
+  args[#args + 1] = common.relative_path(directory, file)
   self:execute(
     function(proc)
       local content = self:get_process_output(proc, "stdout")
-      callback(content)
+      local errmsg = self:get_process_output(proc, "stderr")
+      if not proc or proc:returncode() ~= 0 then
+        local failure = errmsg ~= "" and errmsg or "Could not read revision file."
+        callback(nil, failure)
+      else
+        callback(content, nil, id or "current")
+      end
     end,
     directory, "cat", table.unpack(args)
   )

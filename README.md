@@ -60,11 +60,14 @@ For illustrated workflows and a command reference, see the
     **Settings > Plugins > Source Control Management**.
 * View the searchable commit history list for the entire project, for a
   specific file or directory path, or for a selected branch or tag.
+  - Select All Fields, Author, Commit ID, or Description beside the filter.
+  - Filtering preserves the original commit order instead of ranking matches.
   - View the diff of any commit on the list.
   - Copy the commit hash.
   - Cherry-pick a commit into the current checkout when supported by the
     backend.
   - If a file compare the commit with current file.
+  - File history offers Open File and Compare With HEAD for the selected commit.
   - Amend the current commit from the latest history entry.
   - Commit diffs show a compact subject header. Expand it to read the full
     message, author, date, and hash. Long bodies scroll without covering the
@@ -107,6 +110,10 @@ For illustrated workflows and a command reference, see the
 * View file diffs with `scm:file-diff` and compare files with HEAD.
 * Navigate between document changes with `scm:goto-previous-change` and
   `scm:goto-next-change`.
+
+Filter textboxes include a clear button in history, branches, tags, the
+workbench, repository tools, diff review, and branch/tag/rebase dialogs.
+Clearing a query keeps the selected filter mode.
 
 ## Repository Workbench
 
@@ -216,6 +223,19 @@ syntax-highlighted unified or side-by-side diffs. It handles renamed, deleted,
 binary, and mode-only changes, and filters by path or review state. **Viewed**
 and **Next Unreviewed** track progress through the current comparison.
 **View Text** opens the original complete diff, including its preamble.
+
+**Open File**, or double-clicking a file or diff line, opens the selected
+commit's file contents. When that commit is the current checkout's HEAD, it
+opens the existing editable file instead, preserving unsaved edits. Older
+revisions open as detached editable documents; **Save As** is required to write
+them to a chosen path. Deleted files and the old side of a patch use the first
+parent's contents.
+
+**Working Copy** explicitly opens the checkout file. **Compare With HEAD** opens
+Pragtical's built-in diff viewer with the selected revision and committed HEAD,
+without including uncommitted edits. Narrow panes group these commands under
+**File Actions**. Missing revision files and backend errors are reported rather
+than displayed as empty documents.
 
 Choose **Diff Viewer** under **Settings > Plugins > Source Control Management**
 to use the original plain-text view instead. The setting is

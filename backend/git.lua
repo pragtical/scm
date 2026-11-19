@@ -1045,16 +1045,25 @@ end
 ---@param file string
 ---@param callback plugins.scm.backend.ongetfile
 ---@diagnostic disable-next-line
-function Git:get_commit_file(id, directory, file, callback)
+---@param before? boolean Read from the commit's first parent
+function Git:get_commit_file(id, directory, file, callback, before)
   directory = git_repo_dir(directory)
+  local revision = id or "HEAD"
+  if before then revision = revision .. "^" end
   self:execute(
     function(proc)
       local content = self:get_process_output(proc, "stdout")
-      callback(content)
+      local errmsg = self:get_process_output(proc, "stderr")
+      if not proc or proc:returncode() ~= 0 then
+        local failure = errmsg ~= "" and errmsg or "Could not read revision file."
+        callback(nil, failure)
+      else
+        callback(content, nil, revision)
+      end
     end,
     directory,
     "--no-optional-locks", "show",
-    string.format('%s:%s', id or "HEAD", common.relative_path(directory, file))
+    string.format('%s:%s', revision, common.relative_path(directory, file))
   )
 end
 

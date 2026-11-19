@@ -12,6 +12,7 @@ local Label = require "widget.label"
 local Line = require "widget.line"
 local ListBox = require "widget.listbox"
 local TextBox = require "widget.textbox"
+local SelectBox = require "widget.selectbox"
 local ContextMenu = require "core.contextmenu"
 
 ---@type plugins.scm
@@ -24,6 +25,7 @@ local scm
 ---@field private line widget.line
 ---@field private list_container widget
 ---@field private list widget.listbox
+---@field private filter_mode widget.selectbox
 ---@field private target string?
 ---@field private target_type "branch"|"tag"?
 ---@field private range_base string?
@@ -81,7 +83,13 @@ function HistoryResults:new(project_dir, path, target, target_type, backend, ran
   self.name = title_path .. " - Commits History"
   self.title = Label(self, "History for: " .. title_path)
   self.line = Line(self, 2, style.padding.x)
-  self.textbox = TextBox(self, "", "filter commits...")
+  self.textbox = TextBox(self, "", "filter commits...", { clearable = true })
+  self.filter_mode = SelectBox(self, "Filter By")
+  self.filter_mode:add_option("All Fields", "all")
+  self.filter_mode:add_option("Author", "author")
+  self.filter_mode:add_option("Commit ID", "id")
+  self.filter_mode:add_option("Description", "description")
+  self.filter_mode:set_selected(1)
 
   self.list_container = Widget(self)
   self.list_container.border.width = 0
@@ -109,7 +117,10 @@ function HistoryResults:new(project_dir, path, target, target_type, backend, ran
   end
 
   self.textbox.on_change = function(this, value)
-    self.list:filter(value)
+    if not self.searching then self:filter_commits(value) end
+  end
+  self.filter_mode.on_change = function()
+    if not self.searching then self:filter_commits(self.textbox:get_text()) end
   end
 
   self.border.width = 0
@@ -235,6 +246,32 @@ end
 
 function HistoryResults:stop_searching()
   self.searching = false
+  self:filter_commits(self.textbox:get_text())
+end
+
+---Keep the backend's history order rather than ranking matching commits.
+---@param value string
+function HistoryResults:filter_commits(value)
+  local mode = self.filter_mode:get_selected_data()
+  if value == "" then
+    self.list:filter(nil)
+  else
+    self.list:filter(function(_, index, _, commit)
+      local text
+      if mode == "author" then text = commit.author or ""
+      elseif mode == "id" then text = commit.hash or ""
+      elseif mode == "description" then
+        text = (commit.summary or "") .. "\n" .. (commit.message or "")
+      else
+        text = table.concat({ commit.hash or "", commit.author or "",
+          commit.date or "", commit.summary or "", commit.message or "" }, " ")
+      end
+      if system.fuzzy_match(text, value, false) then
+        return -index
+      end
+    end)
+  end
+  core.redraw = true
 end
 
 ---@param idx integer
@@ -272,12 +309,23 @@ function HistoryResults:update()
     )
   end
   self.line:set_position(0, self.title:get_bottom() + 10)
-  self.textbox:set_position(style.padding.x, self.line:get_bottom() + 5)
-  self.textbox:set_size(self:get_width() - style.padding.x * 2)
-  self.list_container:set_position(style.padding.x, self.textbox:get_bottom() + 10)
+  local pad = style.padding.x
+  local available = math.max(0, self:get_width() - pad * 2)
+  local gap = math.min(pad, available)
+  local mode_width = math.min(available * 0.45,
+    self.filter_mode:get_font():get_width("Description")
+      + pad * 3 + style.icon_font:get_width("+"))
+  self.textbox:set_position(pad, self.line:get_bottom() + 5)
+  self.textbox:set_size(math.max(0, available - gap - mode_width))
+  self.filter_mode:set_position(self.textbox:get_right() + gap,
+    self.textbox.position.ry)
+  self.filter_mode:set_size(mode_width, self.textbox:get_height())
+  local top = math.max(self.textbox:get_bottom(),
+    self.filter_mode:get_bottom()) + 10
+  self.list_container:set_position(pad, top)
   self.list_container:set_size(
-    self.size.x - (style.padding.x * 2),
-    self.size.y - self.textbox:get_bottom()
+    available,
+    math.max(0, self.size.y - top - style.padding.y)
   )
 end
 
@@ -348,12 +396,36 @@ command.add(
   end
 })
 
-command.add(
-  function()
-    return core.active_view:is(HistoryResults)
-      and not core.active_view.searching and core.active_view.is_file,
-      core.active_view
-  end, {
+local function selected_file_history()
+  local view = core.active_view
+  if not view:is(HistoryResults) or view.searching or not view.is_file
+    or not view:get_selected_data()
+  then
+    return false
+  end
+  local info = system.get_file_info(view.abs_path)
+  return not info or info.type == "file", view
+end
+
+local function file_options(view, commit)
+  return { owner = view, is_current = function()
+    return not view.searching and view:get_selected_data() == commit
+  end }
+end
+
+command.add(selected_file_history, {
+  ["scm-history:open-file"] = function(hr)
+    local data = hr:get_selected_data()
+    scm.open_revision_file(data.hash, hr.abs_path, hr.project_dir,
+      file_options(hr, data))
+  end,
+
+  ["scm-history:compare-with-head"] = function(hr)
+    local data = hr:get_selected_data()
+    scm.compare_revision_with_head(data.hash, hr.abs_path, hr.project_dir,
+      file_options(hr, data))
+  end,
+
   ["scm-history:compare-with-current"] = function(hr)
     ---@cast hr plugins.scm.ui.HistoryResults
     local data = hr:get_selected_data()
@@ -391,11 +463,10 @@ HistoryResults.menu:register(
 })
 
 HistoryResults.menu:register(
-  function()
-    return core.active_view:is(HistoryResults)
-      and not core.active_view.searching and core.active_view.is_file
-  end, {
+  selected_file_history, {
     ContextMenu.DIVIDER,
+    { text = "Open File", command = "scm-history:open-file" },
+    { text = "Compare With HEAD", command = "scm-history:compare-with-head" },
     { text = "Compare With Current", command = "scm-history:compare-with-current" }
 })
 

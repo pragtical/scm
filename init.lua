@@ -779,13 +779,15 @@ function scm.open_commit_file(commit, file)
   local project_dir = util.get_project_dir(file)
   local backend = PROJECTS[project_dir]
   if backend then
-    backend:get_commit_file(commit, project_dir, file, function(content)
-      if content and content ~= "" then
+    backend:get_commit_file(commit, project_dir, file, function(content, errmsg)
+      if content ~= nil then
         diffview.string_to_file(
           content,
           file,
           (commit or "HEAD") .. "-" .. common.basename(file)
         )
+      elseif errmsg then
+        MessageBox.error("SCM Revision File", errmsg)
       else
         core.warn(
           "SCM: file '%s' not found in choosen commit.",
@@ -794,6 +796,136 @@ function scm.open_commit_file(commit, file)
       end
     end)
   end
+end
+
+---@class plugins.scm.revision_options
+---@field before? boolean Read the first-parent side of the patch
+---@field line? integer
+---@field owner? core.view
+---@field is_current? fun():boolean
+
+local function revision_request(project_dir, options, file)
+  options = options or {}
+  local function current()
+    return (not options.is_current or options.is_current())
+      and (not options.owner
+        or core.root_view.root_node:get_node_for_view(options.owner) ~= nil)
+  end
+  local function fail(errmsg)
+    if current() then MessageBox.error("SCM Revision File", errmsg) end
+  end
+  local backend = PROJECTS[project_dir]
+  if not backend then
+    fail("This directory is not versioned.")
+    return nil, current, fail
+  end
+  local root = common.normalize_path(project_dir)
+  local parent = root:sub(-1) == PATHSEP and root:sub(1, -2) or root
+  local ok, path = pcall(common.normalize_path, file)
+  if not ok or not common.path_belongs_to(path, parent) then
+    fail("The file path is outside this repository.")
+    return nil, current, fail
+  end
+  return backend, current, fail
+end
+
+local function read_revision(backend, commit, file, directory, before, done)
+  backend:get_commit_file(commit, directory, file,
+    function(content, errmsg, revision)
+      if content == nil then
+        done(nil, errmsg or "Could not read the file at this revision.")
+        return
+      end
+      if #content > 16 * 1024 * 1024 then
+        done(nil, "Revision file exceeds the 16 MiB preview limit.")
+        return
+      end
+      if not content:uisvalid() or content:find("\0", 1, true) then
+        local charset = encoding.detect_string(content)
+        content = charset and encoding.convert("UTF-8", charset, content,
+          { strict = true, handle_from_bom = true })
+      end
+      if not content or not content:uisvalid() or content:find("\0", 1, true)
+      then
+        done(nil, "This revision file cannot be opened as text.")
+        return
+      end
+      done(encoding.strip_bom(content, "UTF-8"), nil, revision or commit)
+    end, before)
+end
+
+local function position_revision_view(view, line)
+  if view and view.doc and line then
+    line = view.doc:sanitize_position(line, 1)
+    view.doc:set_selection(line, 1)
+    view:scroll_to_line(line, false, true)
+  end
+end
+
+---Open HEAD's working copy, or an editable detached historical revision.
+---@param commit string
+---@param file string Absolute path, which need not exist in the checkout
+---@param project_dir string
+---@param options? plugins.scm.revision_options
+function scm.open_revision_file(commit, file, project_dir, options)
+  options = options or {}
+  local backend, current, fail = revision_request(project_dir, options, file)
+  if not backend then return end
+  backend:get_current_commit(project_dir, function(head)
+    if not current() then return end
+    local info = system.get_file_info(file)
+    if not options.before and head == commit and info and info.type == "file"
+    then
+      position_revision_view(core.open_file(file), options.line)
+      return
+    end
+    read_revision(backend, commit, file, project_dir, options.before,
+      function(content, errmsg, revision)
+        if not current() then return end
+        if content == nil then fail(errmsg) return end
+        local RevisionView = require "plugins.scm.ui.revisionview"
+        local view = RevisionView(file, revision, content, project_dir)
+        local node = options.owner
+          and core.root_view.root_node:get_node_for_view(options.owner)
+          or core.root_view:get_active_node_default()
+        node:add_view(view)
+        position_revision_view(view, options.line)
+      end)
+  end)
+end
+
+---Compare committed contents with the checkout's HEAD, not its working tree.
+---@param commit string
+---@param file string Absolute path at the selected revision
+---@param project_dir string
+---@param options? plugins.scm.revision_options
+function scm.compare_revision_with_head(commit, file, project_dir, options)
+  options = options or {}
+  local backend, current, fail = revision_request(project_dir, options, file)
+  if not backend then return end
+  if not diffview_loaded then
+    fail("The diffview plugin is disabled.")
+    return
+  end
+  read_revision(backend, commit, file, project_dir, options.before,
+    function(content, errmsg, revision)
+      if not current() then return end
+      if content == nil then fail(errmsg) return end
+      backend:get_current_commit(project_dir, function(head)
+        if not current() then return end
+        if not head then fail("Could not determine HEAD.") return end
+        read_revision(backend, head, file, project_dir, false,
+          function(head_content, head_error)
+            if not current() then return end
+            if head_content == nil then fail(head_error) return end
+            local name = common.basename(file)
+            local label = revision:sub(1, 12)
+              .. (options.before and " (parent)" or "")
+            diffview.string_to_string(content, head_content,
+              "[" .. label .. "] " .. name, "[HEAD] " .. name)
+          end)
+      end)
+    end)
 end
 
 function scm.open_commit_diff(commit, project_dir)

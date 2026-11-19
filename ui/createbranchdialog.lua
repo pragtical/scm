@@ -44,7 +44,9 @@ function CreateBranchDialog:new(project_dir, branches)
   self.branch_label = Label(self.panel, "Branch name")
   self.branch_textbox = TextBox(self.panel, "", "new branch name...")
   self.base_label = Label(self.panel, "Base branch")
-  self.filter_textbox = TextBox(self.panel, "", "filter base branches...")
+  self.filter_textbox = TextBox(self.panel, "", "filter base branches...", {
+    clearable = true
+  })
 
   self.list_container = Widget(self.panel)
   self.list_container.border.width = 0

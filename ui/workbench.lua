@@ -263,7 +263,7 @@ function Workbench:new(project_dir, backend)
   self.skip = button(self, "Skip...", "Skip the interrupted commit", function()
     self:resolve_operation "skip"
   end)
-  self.search = TextBox(self, "", "Filter...")
+  self.search = TextBox(self, "", "Filter...", { clearable = true })
   self.search.on_change = function()
     self:queue_filter()
   end

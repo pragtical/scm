@@ -55,7 +55,7 @@ function BranchesList:new(project_dir, backend)
   self.name = self.path .. " - Branches"
   self.title = Label(self, "Branches for: " .. self.path)
   self.line = Line(self, 2, style.padding.x)
-  self.textbox = TextBox(self, "", "filter branches...")
+  self.textbox = TextBox(self, "", "filter branches...", { clearable = true })
 
   self.list_container = Widget(self)
   self.list_container.border.width = 0

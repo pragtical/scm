@@ -84,7 +84,7 @@ function RepositoryTools:new(directory, backend, mode)
   self.refresh_button.on_click = function()
     self:refresh()
   end
-  self.search = TextBox(self, "", "Filter...")
+  self.search = TextBox(self, "", "Filter...", { clearable = true })
   self.search.on_change = function(_, value)
     local selected = identity(self.selected)
     self.list:filter(value)

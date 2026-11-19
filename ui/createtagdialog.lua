@@ -50,7 +50,9 @@ function CreateTagDialog:new(project_dir, targets, tag_data)
   self.tag_label = Label(self.panel, "Tag name")
   self.tag_textbox = TextBox(self.panel, tag_data and tag_data.name or "", "new tag name...")
   self.target_label = Label(self.panel, "Target commit")
-  self.filter_textbox = TextBox(self.panel, "", "filter commits...")
+  self.filter_textbox = TextBox(self.panel, "", "filter commits...", {
+    clearable = true
+  })
 
   self.list_container = Widget(self.panel)
   self.list_container.border.width = 0

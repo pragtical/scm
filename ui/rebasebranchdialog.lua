@@ -46,7 +46,9 @@ function RebaseBranchDialog:new(project_dir, branch, branches)
 
   self.branch_label = Label(self.panel, "Branch: " .. branch.name)
   self.base_label = Label(self.panel, "Rebase onto")
-  self.filter_textbox = TextBox(self.panel, "", "filter base branches...")
+  self.filter_textbox = TextBox(self.panel, "", "filter base branches...", {
+    clearable = true
+  })
 
   self.list_container = Widget(self.panel)
   self.list_container.border.width = 0

@@ -54,7 +54,7 @@ function TagsList:new(project_dir, backend)
   self.name = self.path .. " - Tags"
   self.title = Label(self, "Tags for: " .. self.path)
   self.line = Line(self, 2, style.padding.x)
-  self.textbox = TextBox(self, "", "filter tags...")
+  self.textbox = TextBox(self, "", "filter tags...", { clearable = true })
 
   self.list_container = Widget(self)
   self.list_container.border.width = 0

@@ -60,7 +60,7 @@ local Object = require "core.object"
 
 ---@alias plugins.scm.backend.onexecute fun(proc?:process, errmsg?:string, errcode?:number)
 ---@alias plugins.scm.backend.ongetdiff fun(diff?:string, cached?:boolean, errmsg?:string)
----@alias plugins.scm.backend.ongetfile fun(content?:string)
+---@alias plugins.scm.backend.ongetfile fun(content?:string, errmsg?:string, revision?:string)
 ---@alias plugins.scm.backend.ongetbranch fun(branch?:string, cached?:boolean)
 ---@alias plugins.scm.backend.ongetbranches fun(branches?:plugins.scm.backend.branch[], cached?:boolean)
 ---@alias plugins.scm.backend.ongettags fun(tags?:plugins.scm.backend.tag[], cached?:boolean)
@@ -732,7 +732,10 @@ function Backend:get_tag_diff(tag, head_branch, directory, callback) callback(ni
 ---@param file string File associated with the given commit
 ---@param callback plugins.scm.backend.ongetfile
 ---@diagnostic disable-next-line
-function Backend:get_commit_file(id, directory, file, callback) callback(nil) end
+---@param before? boolean Read from the commit's first parent
+function Backend:get_commit_file(id, directory, file, callback, before)
+  callback(nil, "Reading revision files is not supported by this backend.")
+end
 
 ---Retrieve the entire project unified diff.
 ---@param directory string Project directory

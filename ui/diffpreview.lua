@@ -8,6 +8,7 @@ local tokenizer = require "core.tokenizer"
 
 ---Scrollable numbered unified/side-by-side diff with selectable hunks.
 ---@class plugins.scm.ui.DiffPreview : widget
+---@field on_open_file? fun(self:plugins.scm.ui.DiffPreview, row:table, before:boolean)
 local DiffPreview = Widget:extend()
 
 function DiffPreview:new(parent)
@@ -229,6 +230,17 @@ function DiffPreview:on_mouse_pressed(button, x, y, clicks)
         and { row.hunk_line, row.hunk_line }
       or nil
     self.selecting = self.line_selection ~= nil
+    if handled and not self.is_scrolling and clicks == 2
+      and self.on_open_file and row and (row.new or row.old)
+    then
+      local before = self.side_by_side
+        and x < self.position.x + self.size.x / 2
+        or not self.side_by_side and row.kind == "delete"
+      if before and row.old or not before and row.new then
+        self.selecting = false
+        self:on_open_file(row, before)
+      end
+    end
   end
   return handled
 end
