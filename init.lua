@@ -1875,6 +1875,7 @@ function scm.move_path(from, to, callback)
     backend:set_blocking_mode(true)
     backend:move_path(from, to, project_dir, function(success, errmsg)
       if success then
+        moved = true
         core.log("SCM: file '%s' moved to '%s'", from_rel, to_rel)
         update_doc_status(to, true)
       else
@@ -1886,7 +1887,7 @@ function scm.move_path(from, to, callback)
     end)
     backend:set_blocking_mode(false)
   end
-  if system.get_file_info(to) then
+  if moved and not system.get_file_info(from) and system.get_file_info(to) then
     return true
   end
   return callback(from, to)
