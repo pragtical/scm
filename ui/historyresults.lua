@@ -11,6 +11,7 @@ local Widget = require "widget"
 local Label = require "widget.label"
 local Line = require "widget.line"
 local ListBox = require "widget.listbox"
+local bind_list_activation = require "plugins.scm.ui.listactivation"
 local TextBox = require "widget.textbox"
 local SelectBox = require "widget.selectbox"
 local ContextMenu = require "core.contextmenu"
@@ -104,17 +105,9 @@ function HistoryResults:new(project_dir, path, target, target_type, backend, ran
   self.list:add_column("Date")
   self.list:add_column("Summary")
 
-  local list_on_mouse_pressed = self.list.on_mouse_pressed
-  self.list.on_mouse_pressed = function(this, button, x, y, clicks)
-    ---@cast this widget.listbox
-    list_on_mouse_pressed(this, button, x, y, clicks)
-    if button == "left" and clicks > 1 then
-      local idx = this:get_selected()
-      if idx then
-        self:on_selected(idx, this:get_row_data(idx))
-      end
-    end
-  end
+  bind_list_activation(self.list, function(_, idx, data)
+    self:on_selected(idx, data)
+  end)
 
   self.textbox.on_change = function(this, value)
     if not self.searching then self:filter_commits(value) end

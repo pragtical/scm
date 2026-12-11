@@ -11,6 +11,7 @@ local Dialog = require "widget.dialog"
 local Label = require "widget.label"
 local Line = require "widget.line"
 local ListBox = require "widget.listbox"
+local bind_list_activation = require "plugins.scm.ui.listactivation"
 local MessageBox = require "widget.messagebox"
 local TextBox = require "widget.textbox"
 local Widget = require "widget"
@@ -102,14 +103,9 @@ function CreateTagDialog:new(project_dir, targets, tag_data)
     end
   end
 
-  local list_on_mouse_pressed = self.list.on_mouse_pressed
-  self.list.on_mouse_pressed = function(list, button, x, y, clicks)
-    ---@cast list widget.listbox
-    list_on_mouse_pressed(list, button, x, y, clicks)
-    if button == "left" and clicks > 1 then
-      this:submit()
-    end
-  end
+  bind_list_activation(self.list, function()
+    this:submit()
+  end)
 
   function self.create:on_click()
     this:submit()

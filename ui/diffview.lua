@@ -4,6 +4,7 @@ local style = require "core.style"
 local Widget = require "widget"
 local Label = require "widget.label"
 local ListBox = require "widget.listbox"
+local bind_list_activation = require "plugins.scm.ui.listactivation"
 local TextBox = require "widget.textbox"
 local SelectBox = require "widget.selectbox"
 local CheckBox = require "widget.checkbox"
@@ -76,20 +77,10 @@ function DiffView:new(title, text, project_dir, commit)
   self.list.on_row_click = function(_, _, file)
     self:select(file)
   end
-  local list_on_mouse_pressed = self.list.on_mouse_pressed
-  self.list.on_mouse_pressed = function(list, button, x, y, clicks)
-    local handled = list_on_mouse_pressed(list, button, x, y, clicks)
-    if handled and not list.is_scrolling and button == "left" and clicks == 2
-    then
-      local index = list:get_row_at_position(x, y)
-      local file = index and list:get_row_data(index)
-      if file then
-        self:select(file)
-        self:open_file()
-      end
-    end
-    return handled
-  end
+  bind_list_activation(self.list, function(_, _, file)
+    self:select(file)
+    self:open_file()
+  end)
   self.preview = DiffPreview(self)
   self.preview.on_open_file = function(_, row, before)
     self:open_file(before and row.old or row.new, before)

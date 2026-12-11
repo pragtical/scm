@@ -7,6 +7,7 @@ local Widget = require "widget"
 local Button = require "widget.button"
 local Label = require "widget.label"
 local ListBox = require "widget.listbox"
+local bind_list_activation = require "plugins.scm.ui.listactivation"
 local TextBox = require "widget.textbox"
 local SelectBox = require "widget.selectbox"
 local CheckBox = require "widget.checkbox"
@@ -275,22 +276,12 @@ function Workbench:new(project_dir, backend)
   self.list.on_row_click = function(_, _, entry)
     self:select(entry)
   end
-  local list_on_mouse_pressed = self.list.on_mouse_pressed
-  self.list.on_mouse_pressed = function(list, button, x, y, clicks)
-    local processed = list_on_mouse_pressed(list, button, x, y, clicks)
-    if processed and not list.is_scrolling and button == "left" and clicks == 2
-      and self.mode == "history" and not self.loading and not self.busy
-    then
-      local index = list:get_row_at_position(x, y)
-      local entry = index and list:get_row_data(index)
-      if entry then
-        list:set_selected(index)
-        self:select(entry)
-        self:open_commit_diff()
-      end
+  bind_list_activation(self.list, function(_, _, entry)
+    self:select(entry)
+    if self.mode == "history" and not self.loading and not self.busy then
+      self:open_commit_diff()
     end
-    return processed
-  end
+  end)
   self.detail = Label(self, "")
   self.detail.scrollable, self.detail.clickable = true, true
   self.preview = DiffPreview(self)

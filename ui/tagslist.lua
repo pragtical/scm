@@ -11,6 +11,7 @@ local Widget = require "widget"
 local Label = require "widget.label"
 local Line = require "widget.line"
 local ListBox = require "widget.listbox"
+local bind_list_activation = require "plugins.scm.ui.listactivation"
 local TextBox = require "widget.textbox"
 local ContextMenu = require "core.contextmenu"
 local MessageBox = require "widget.messagebox"
@@ -69,14 +70,9 @@ function TagsList:new(project_dir, backend)
   self.list:add_column("Last Commit")
   self.list:add_column("Message")
 
-  local list_on_mouse_pressed = self.list.on_mouse_pressed
-  self.list.on_mouse_pressed = function(this, button, x, y, clicks)
-    ---@cast this widget.listbox
-    list_on_mouse_pressed(this, button, x, y, clicks)
-    if button == "left" and clicks > 1 then
-      command.perform "scm-tags:checkout"
-    end
-  end
+  bind_list_activation(self.list, function()
+    command.perform "scm-tags:checkout"
+  end)
 
   self.textbox.on_change = function(_, value)
     self.list:filter(value)
