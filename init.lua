@@ -49,12 +49,14 @@ end
 ---@class config.plugins.smc
 ---@field highlighter boolean
 ---@field highlighter_alignment "right" | "left"
+---@field scrollbar_markers boolean
 ---@field git_path string
 ---@field fossil_path string
 ---@field diff_viewer "advanced" | "text"
 ---@field blame_display "bottom" | "floating"
 config.plugins.smc = common.merge({
   highlighter = true,
+  scrollbar_markers = true,
   tab_colors = true,
   diff_viewer = "advanced",
   blame_display = "bottom",
@@ -2307,18 +2309,32 @@ function Doc:load(...)
   queue_update()
 end
 
+-- Cache consecutive changes by diff table. A fresh backend diff replaces
+-- the table, while edits update it in place.
+---@type table<table, integer[]>
+local marker_ranges = setmetatable({}, { __mode = "k" })
+
+---@param diffs table<integer, plugins.scm.changes.linestatus>
+---@param line integer
+---@param kind plugins.scm.changes.linestatus
+local function set_line_change(diffs, line, kind)
+  if diffs[line] == kind then return end
+  diffs[line] = kind
+  marker_ranges[diffs] = nil
+end
+
 local doc_raw_insert = Doc.raw_insert
 function Doc:raw_insert(line, col, text, undo_stack, time)
   doc_raw_insert(self, line, col, text, undo_stack, time)
   invalidate_doc_diff(self)
   local diffs = self.scm_diff or {}
   if diffs[line] ~= "addition" then
-    diffs[line] = "modification"
+    set_line_change(diffs, line, "modification")
   end
   local count = line
   for _ in (text .. "\n"):gmatch("(.-)\n") do
     if count ~= line then
-      diffs[count] = "addition"
+      set_line_change(diffs, count, "addition")
     end
     count = count + 1
   end
@@ -2334,10 +2350,10 @@ function Doc:raw_remove(line1, col1, line2, col2, undo_stack, time)
     local minline = math.min(line1, line2)
     local maxline = math.max(line1, line2)
     for line = minline+1, maxline do
-      diffs[line] = "deletion"
+      set_line_change(diffs, line, "deletion")
     end
   else
-    diffs[line1] = "modification"
+    set_line_change(diffs, line1, "modification")
   end
   self.scm_diff = diffs
 end
@@ -2349,9 +2365,69 @@ function Doc:clear_undo_redo()
 end
 
 --------------------------------------------------------------------------------
--- Override DocView to draw changes on gutter
+-- Draw document changes in the gutter and on the scrollbar
 --------------------------------------------------------------------------------
 local DIFF_WIDTH = 3
+local change_colors = {
+  addition = "good",
+  modification = "warn",
+  deletion = "error"
+}
+
+if DocView.draw_line_marker then
+  table.insert(config.plugins.smc.config_spec, {
+    label = "Scrollbar Markers",
+    description = "Show file changes on the vertical scrollbar or minimap.",
+    path = "scrollbar_markers",
+    type = "toggle",
+    default = true
+  })
+
+  ---@param diffs table<integer, plugins.scm.changes.linestatus>
+  ---@return integer[] Inclusive pairs of first and last lines.
+  local function get_marker_ranges(diffs)
+    if marker_ranges[diffs] then return marker_ranges[diffs] end
+    -- Runs never overlap. Sort their endpoints so the scrollbar can merge
+    -- neighboring ranges that land on the same pixels.
+    local ranges = {}
+    for line, kind in pairs(diffs) do
+      if diffs[line - 1] ~= kind then ranges[#ranges + 1] = line end
+      if diffs[line + 1] ~= kind then ranges[#ranges + 1] = line end
+    end
+    table.sort(ranges)
+    marker_ranges[diffs] = ranges
+    return ranges
+  end
+
+  local draw_markers = DocView.draw_scrollbar_markers
+  function DocView:draw_scrollbar_markers(scrollbar)
+    local diffs = self.doc.scm_diff
+    if diffs and scrollbar.direction == "v"
+      and config.plugins.smc.scrollbar_markers
+    then
+      local count = #self.doc.lines
+      local first = scrollbar.marker_first_line or 1
+      local last = scrollbar.marker_last_line or count
+      local ranges = get_marker_ranges(diffs)
+      for i = 1, #ranges, 2 do
+        local start, finish = ranges[i], ranges[i + 1]
+        local kind = diffs[start]
+        -- Deleting the first or last lines can leave no row at the anchor.
+        if kind == "deletion" then
+          start = common.clamp(start, 1, count)
+          finish = common.clamp(finish, 1, count)
+        end
+        if start > last then break end
+        if finish >= first then
+          local color = style[change_colors[kind]]
+          self:draw_line_marker(scrollbar, start, color, finish)
+        end
+      end
+    end
+    draw_markers(self, scrollbar)
+  end
+end
+
 local docview_draw_line_gutter = DocView.draw_line_gutter
 local docview_get_gutter_width = DocView.get_gutter_width
 
@@ -2369,12 +2445,7 @@ function DocView:draw_line_gutter(line, x, y, width)
 
   if diff_type == nil then return end
 
-  local color = style.good
-  if diff_type == "deletion" then
-    color = style.error
-  elseif diff_type == "modification" then
-    color = style.warn
-  end
+  local color = style[change_colors[diff_type]]
 
   if align == "right" then
     x = x + gw - style.padding.x / 2

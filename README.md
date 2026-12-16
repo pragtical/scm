@@ -52,6 +52,11 @@ For illustrated workflows and a command reference, see the
   - additions
   - deletions
   - modifications
+* Show the same changes on the vertical scrollbar or MiniMap in editors
+  that support scrollbar markers. This is enabled by default and independent
+  of the gutter. Toggle **Scrollbar Markers** in
+  **Settings > Plugins > Source Control Management** or set
+  `config.plugins.smc.scrollbar_markers = false` to disable it.
 * Display blame information for active document line.
   - View the diff changes for the associated commit.
   - Resizable commit details below the active document with Copy Hash and
