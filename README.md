@@ -52,6 +52,8 @@ For illustrated workflows and a command reference, see the
   - additions
   - deletions
   - modifications
+  - Undo restores previous markers; redo reapplies them without clearing
+    pre-existing repository changes.
 * Show the same changes on the vertical scrollbar or MiniMap in editors
   that support scrollbar markers. This is enabled by default and independent
   of the gutter. Toggle **Scrollbar Markers** in

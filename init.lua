@@ -230,6 +230,49 @@ local function invalidate_doc_diff(doc)
   return generation
 end
 
+---Fold saved-diff normalization into the inverse of the last raw edit.
+---@param doc core.doc
+---@param parsed table<integer, plugins.scm.changes.linestatus>
+---@param current fun():boolean
+---@return table? command
+---@return table? edits
+local function saved_edit_diff(doc, parsed, current)
+  if doc.scm_diff_saved_change ~= doc:get_change_id() then return end
+  local command = doc.undo_stack[doc.undo_stack.idx - 1]
+  local original = command and command.scm_diff
+  if not original or not next(parsed) then return end
+  local changes, iterations = { before = {}, after = {} }, 0
+  local function checkpoint()
+    iterations = iterations + 1
+    if iterations % 100 == 0 then coroutine.yield() end
+    return current()
+  end
+  for _, field in ipairs { "before", "after" } do
+    for line, kind in pairs(original[field]) do
+      changes[field][line] = kind
+      if not checkpoint() then return end
+    end
+  end
+  local live = doc.scm_diff or {}
+  local function record(line)
+    if live[line] ~= parsed[line] then
+      if changes.before[line] == nil then
+        changes.before[line] = live[line] or false
+      end
+      changes.after[line] = parsed[line] or false
+    end
+  end
+  for line in pairs(live) do
+    record(line)
+    if not checkpoint() then return end
+  end
+  for line in pairs(parsed) do
+    record(line)
+    if not checkpoint() then return end
+  end
+  return command, changes
+end
+
 ---@param doc core.doc
 ---@param unchanged? boolean A successful status snapshot says the file is clean.
 local function update_doc_diff(doc, unchanged)
@@ -240,6 +283,7 @@ local function update_doc_diff(doc, unchanged)
   local project_dir = path and util.get_file_project_dir(path)
   local backend = project_dir and PROJECTS[project_dir]
   if unchanged or not backend then
+    doc.scm_diff_saved_change = nil
     if doc.scm_diff then
       doc.scm_diff = nil
       core.redraw = true
@@ -257,6 +301,7 @@ local function update_doc_diff(doc, unchanged)
   backend:get_file_diff(path, project_dir, function(diff)
     if not current() or diff == nil then return end
     if diff == "" then
+      doc.scm_diff_saved_change = nil
       doc.scm_diff = nil
       core.redraw = true
       return
@@ -264,7 +309,12 @@ local function update_doc_diff(doc, unchanged)
     doc.scm_diff_parse_key = doc.scm_diff_parse_key or {}
     core.add_thread(function()
       local parsed_diff = changes.parse(diff, function() coroutine.yield() end)
+      local command, edits = saved_edit_diff(doc, parsed_diff, current)
       if current() then
+        if edits and command == doc.undo_stack[doc.undo_stack.idx - 1] then
+          command.scm_diff = edits
+        end
+        doc.scm_diff_saved_change = nil
         doc.scm_diff = next(parsed_diff) and parsed_diff or nil
         core.redraw = true
       end
@@ -1992,17 +2042,21 @@ function scm.remove_path(path)
   end
 end
 
----@field from string
----@field to string
----@field callback fun(oldname:string, newname:string):any
+---@param from string
+---@param to string
+---@param callback fun(oldname:string, newname:string):any
 function scm.move_path(from, to, callback)
   local project_dir = util.get_project_dir(from)
   local backend = PROJECTS[project_dir]
+  local info = system.get_file_info(from)
   local moved = false
   if
     backend and common.path_belongs_to(from, project_dir)
     and
     common.path_belongs_to(to, project_dir)
+    and info
+    -- File status cannot establish whether a directory has tracked children.
+    and (info.type == "dir" or scm.get_path_backend(from, false, true))
   then
     local from_rel = common.relative_path(project_dir, from)
     local to_rel = common.relative_path(project_dir, to)
@@ -2286,7 +2340,11 @@ end
 --------------------------------------------------------------------------------
 local doc_save = Doc.save
 function Doc:save(...)
+  local dirty, path = self:is_dirty(), self.abs_filename
   doc_save(self, ...)
+  if dirty and self.abs_filename == path then
+    self.scm_diff_saved_change = self:get_change_id()
+  end
   update_doc_status(self.abs_filename)
   update_doc_diff(self)
   update_doc_blame(self)
@@ -2316,46 +2374,82 @@ local marker_ranges = setmetatable({}, { __mode = "k" })
 
 ---@param diffs table<integer, plugins.scm.changes.linestatus>
 ---@param line integer
----@param kind plugins.scm.changes.linestatus
+---@param kind? plugins.scm.changes.linestatus
 local function set_line_change(diffs, line, kind)
   if diffs[line] == kind then return end
   diffs[line] = kind
   marker_ranges[diffs] = nil
 end
 
+---Keep marker inverses with the editor's own primitive undo records.
+---@param doc core.doc
+---@param stack table
+---@param edit fun(diffs:table, set:fun(line:integer, kind?:string))
+local function update_edit_diff(doc, stack, edit)
+  invalidate_doc_diff(doc)
+  local diffs, before, after = doc.scm_diff or {}, {}, {}
+  local source = doc.replaying
+    and (stack == doc.redo_stack and doc.undo_stack or doc.redo_stack)
+  local command = source and source[source.idx - 1]
+  local restore = command and command.scm_diff
+  if restore then
+    -- Do not restore marker state invalidated by a repository change.
+    for line, kind in pairs(restore.after) do
+      if (diffs[line] or false) ~= kind then restore = nil break end
+    end
+  end
+  local function set(line, kind)
+    before[line], after[line] = diffs[line] or false, kind or false
+    set_line_change(diffs, line, kind)
+  end
+  if restore then
+    for line, kind in pairs(restore.before) do set(line, kind or nil) end
+  else
+    edit(diffs, set)
+  end
+  local inverse = stack[stack.idx - 1]
+  if inverse then inverse.scm_diff = { before = before, after = after } end
+  doc.scm_diff = next(diffs) and diffs or nil
+  core.redraw = true
+end
+
 local doc_raw_insert = Doc.raw_insert
 function Doc:raw_insert(line, col, text, undo_stack, time)
   doc_raw_insert(self, line, col, text, undo_stack, time)
-  invalidate_doc_diff(self)
-  local diffs = self.scm_diff or {}
-  if diffs[line] ~= "addition" then
-    set_line_change(diffs, line, "modification")
-  end
-  local count = line
-  for _ in (text .. "\n"):gmatch("(.-)\n") do
-    if count ~= line then
-      set_line_change(diffs, count, "addition")
+  update_edit_diff(self, undo_stack, function(diffs, set)
+    if diffs[line] ~= "addition" then
+      set(line, "modification")
+    else
+      set(line, "addition")
     end
-    count = count + 1
-  end
-  self.scm_diff = diffs
+    local count = line
+    for _ in (text .. "\n"):gmatch("(.-)\n") do
+      if count ~= line then set(count, "addition") end
+      count = count + 1
+    end
+  end)
 end
 
 local doc_raw_remove = Doc.raw_remove
 function Doc:raw_remove(line1, col1, line2, col2, undo_stack, time)
   doc_raw_remove(self, line1, col1, line2, col2, undo_stack, time)
-  invalidate_doc_diff(self)
-  local diffs = self.scm_diff or {}
-  if line1 ~= line2 then
-    local minline = math.min(line1, line2)
-    local maxline = math.max(line1, line2)
-    for line = minline+1, maxline do
-      set_line_change(diffs, line, "deletion")
+  update_edit_diff(self, undo_stack, function(_, set)
+    if line1 ~= line2 then
+      local minline = math.min(line1, line2)
+      local maxline = math.max(line1, line2)
+      for line = minline+1, maxline do set(line, "deletion") end
+    else
+      set(line1, "modification")
     end
-  else
-    set_line_change(diffs, line1, "modification")
+  end)
+end
+
+local doc_on_text_change = Doc.on_text_change
+function Doc:on_text_change(kind)
+  doc_on_text_change(self, kind)
+  if kind == "undo" and self.abs_filename and not self:is_dirty() then
+    update_doc_diff(self)
   end
-  self.scm_diff = diffs
 end
 
 local doc_clear_undo_redo = Doc.clear_undo_redo
