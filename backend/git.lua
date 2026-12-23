@@ -93,7 +93,8 @@ end
 
 ---@param directory string
 ---@param callback fun(changes:table[]?, errmsg?:string)
-function Git:get_working_changes(directory, callback)
+---@param compact? boolean Group untracked directories for the background scan.
+function Git:get_working_changes(directory, callback, compact)
   directory = git_repo_dir(directory)
   self:execute(
     function(proc)
@@ -112,7 +113,7 @@ function Git:get_working_changes(directory, callback)
     "status",
     "--porcelain=v1",
     "-z",
-    "--untracked-files=all"
+    compact and "--untracked-files=normal" or "--untracked-files=all"
   )
 end
 
@@ -820,7 +821,7 @@ local function get_changes(self, directory, changes, callback)
       if i % 100 == 0 then self:yield() end
     end
     if callback then callback(true) end
-  end)
+  end, true)
 end
 
 ---@param directory string

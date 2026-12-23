@@ -158,6 +158,10 @@ function review.git_status(output, directory, yield_fn)
       unstaged = y ~= " " or x == "?" or conflict,
       conflicted = conflict,
     }
+    -- Git marks grouped directories with a slash, lost during normalization.
+    if x == "?" and name:sub(-1) == "/" then
+      entry.untracked_directory = true
+    end
     if x == "R" or x == "C" or y == "R" or y == "C" then
       i = i + 1
       if records[i] then

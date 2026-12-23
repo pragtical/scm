@@ -16,6 +16,7 @@ local Object = require "core.object"
 ---@field staged boolean
 ---@field unstaged? boolean
 ---@field conflicted? boolean
+---@field untracked_directory? boolean One entry represents the entire subtree.
 ---@field path string
 ---@field new_path string?
 

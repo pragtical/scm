@@ -3,6 +3,28 @@ local style = require "core.style"
 
 local statusmap = {}
 
+-- Only materialize descendants of grouped directories when a tree row or
+-- document needs them. Explicit entries always take priority.
+local function untracked_child(map, path)
+  if type(path) ~= "string" then return end
+  local current = path
+  while true do
+    local parent = common.dirname(current)
+    if not parent or parent == current then return end
+    local entry = rawget(map, parent)
+    if entry and entry.status ~= "untracked" then return end
+    if entry and entry.untracked_directory then
+      local child = {
+        path = path, status = "untracked", color = entry.color,
+        staged = false, unstaged = true,
+      }
+      map[path] = child
+      return child
+    end
+    current = parent
+  end
+end
+
 ---Build one complete treeview snapshot, reusing shared ancestor entries.
 ---@param changes plugins.scm.backend.filechange[]
 ---@param directory string
@@ -11,6 +33,7 @@ local statusmap = {}
 ---@return integer conflicts
 function statusmap.build(changes, directory, yield_fn)
   local result, directories, conflicts = {}, {}, 0
+  local grouped = false
   local prefix = directory:gsub("[/\\]+$", "")
   local colors = {
     added = style.good,
@@ -45,6 +68,7 @@ function statusmap.build(changes, directory, yield_fn)
   for i, change in ipairs(changes) do
     local path = change.new_path or change.path
     if path and common.path_belongs_to(path, prefix) then
+      if change.untracked_directory then grouped = true end
       if change.conflicted then
         conflicts = conflicts + 1
       end
@@ -72,6 +96,7 @@ function statusmap.build(changes, directory, yield_fn)
       yield_fn()
     end
   end
+  if grouped then setmetatable(result, { __index = untracked_child }) end
   return result, conflicts
 end
 
