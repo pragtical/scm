@@ -135,8 +135,7 @@ TreeViewMenu:register(
     { text = "View Changes Diff", command = "treeview:scm-global-diff" },
     { text = "View Project Status", command = "treeview:scm-project-status" },
     { text = "View Branches", command = "treeview:scm-view-branches" },
-    { text = "View Tags", command = "treeview:scm-view-tags" },
-    { text = "View Commits History", command = "treeview:scm-commits-history" }
+    { text = "View Tags", command = "treeview:scm-view-tags" }
   }
 )
 
@@ -191,10 +190,6 @@ command.add(
 
   ["treeview:scm-view-tags"] = function()
     scm.open_tags_list(TreeView.hovered_item.abs_filename)
-  end,
-
-  ["treeview:scm-commits-history"] = function()
-    scm.open_commit_history(TreeView.hovered_item.abs_filename)
   end
 })
 
