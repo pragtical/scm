@@ -236,6 +236,14 @@ end
 
 local PROCESS_OUTPUT = setmetatable({}, { __mode = "k" })
 
+-- Process userdata may outlive many refreshes before Lua collects it.
+local function close_streams(proc)
+  if not proc.close_stream then return end
+  proc:close_stream(process.STREAM_STDIN)
+  proc:close_stream(process.STREAM_STDOUT)
+  proc:close_stream(process.STREAM_STDERR)
+end
+
 ---Gets all the output of the process at once, this function yields
 ---while reading to allow async support when ran from a coroutine.
 ---@param proc process
@@ -276,6 +284,7 @@ function Backend:get_process_output(proc, from)
       self:yield()
     end
   end
+  close_streams(proc)
   cached = {
     stdout = table.concat(chunks.stdout),
     stderr = table.concat(chunks.stderr),
@@ -297,6 +306,14 @@ function Backend:execute(callback, directory, ...)
   )
 end
 
+local function finish_process(callback, proc, errmsg, errcode)
+  core.try(callback, proc, errmsg, errcode)
+  if not proc then return end
+  if proc:running() then proc:kill() end
+  -- Also release pipes when the callback failed or skipped reading output.
+  if not PROCESS_OUTPUT[proc] then close_streams(proc) end
+end
+
 ---@param self plugins.scm.backend
 ---@param callback plugins.scm.backend.onexecute
 ---@param proc? process
@@ -307,9 +324,8 @@ local function add_process_thread(self, callback, proc, errmsg, errcode)
   local key = {}
   self.process_threads[key] = true
   core.add_thread(function()
-    core.try(callback, proc, errmsg, errcode)
+    finish_process(callback, proc, errmsg, errcode)
     self.process_threads[key] = nil
-    if proc and proc:running() then proc:kill() end
   end, key)
 end
 
@@ -329,22 +345,19 @@ function Backend:execute_with_options(callback, options, ...)
     return false
   end
   local command = table.pack(self.command, ...)
-  local proc, errmsg, errcode
-  local ran, ranerr = core.try(function()
-    proc, errmsg, errcode = process.start(command, options)
-    if not self.blocking then
-      add_process_thread(self, callback, proc, errmsg, errcode)
-    else
-      callback(proc, errmsg, errcode)
-      if proc and proc:running() then proc:kill() end
-    end
-  end)
+  local ran, proc, errmsg, errcode = pcall(process.start, command, options)
+  if not ran then
+    proc, errmsg, errcode = nil, tostring(proc), -1
+  end
+  if self.blocking then
+    finish_process(callback, proc, errmsg, errcode)
+  else
+    add_process_thread(self, callback, proc, errmsg, errcode)
+  end
   if not proc then
-    local msg_code = ran and {errmsg, errcode} or {ranerr, "-1"}
     core.error(
-      "[SCM] error while executing '%s' - %s:%s",
-      table.concat(command, " "),
-      table.unpack(msg_code)
+      "[SCM] could not start '%s' in '%s' - %s:%s",
+      table.concat(command, " "), options.cwd or ".", errmsg, errcode
     )
   end
   return proc ~= nil
